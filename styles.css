@@ -3437,3 +3437,18 @@ html {
   justify-items: center;
   text-align: center;
 }
+
+/* ver.54 — make the title and logo an accessible home control */
+.home-link {
+  position: relative;
+  z-index: 5;
+  color: inherit;
+  border-radius: 22px;
+  cursor: pointer;
+  pointer-events: auto;
+  text-decoration: none;
+}
+.home-link:focus-visible {
+  outline: 2px solid #c6e987;
+  outline-offset: 7px;
+}
