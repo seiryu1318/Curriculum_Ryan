@@ -1,5 +1,5 @@
 // 이 값을 '01', '02', '03'처럼 올리면 문서 제목과 화면 버전이 함께 갱신됩니다.
-const APP_VERSION = '54';
+const APP_VERSION = '55';
 const WELCOME_HIDE_UNTIL_KEY = 'ryanSubjectFinderWelcomeHideUntil';
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const SUBJECT_GUIDE_SCRIPT = `subject-guide-data.js?v=${APP_VERSION}`;
@@ -191,6 +191,9 @@ const state = {
 
 const elements = {
   homeLink: document.querySelector('#homeLink'),
+  sidebar: document.querySelector('#appSidebar'),
+  sidebarHomeLink: document.querySelector('#sidebarHomeLink'),
+  sidebarViewButtons: document.querySelectorAll('[data-sidebar-view]'),
   searchForm: document.querySelector('#searchForm'),
   searchButton: document.querySelector('#searchButton'),
   searchResetButton: document.querySelector('#searchResetButton'),
@@ -1009,6 +1012,12 @@ function setActiveView(view, options = {}) {
   elements.detailsTab.classList.toggle('active', !isSearch);
   elements.searchTab.setAttribute('aria-selected', String(isSearch));
   elements.detailsTab.setAttribute('aria-selected', String(!isSearch));
+  elements.sidebarViewButtons.forEach((button) => {
+    const isActive = button.dataset.sidebarView === view;
+    button.classList.toggle('active', isActive);
+    if (isActive) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  });
 
   if (!isSearch) {
     const selectedEntry = state.searchIndex.find((entry) => entry.key === state.selectedKey);
@@ -1197,10 +1206,26 @@ elements.viewTabs.addEventListener('click', (event) => {
   if (button) setActiveView(button.dataset.view);
 });
 
-elements.homeLink.addEventListener('click', (event) => {
-  event.preventDefault();
-  returnToHome();
+elements.sidebarViewButtons.forEach((button) => {
+  button.addEventListener('click', () => setActiveView(button.dataset.sidebarView));
 });
+
+[elements.homeLink, elements.sidebarHomeLink].filter(Boolean).forEach((link) => {
+  link.addEventListener('click', (event) => {
+    event.preventDefault();
+    returnToHome();
+  });
+});
+
+if (elements.sidebar) {
+  const openSidebar = () => elements.sidebar.classList.remove('is-content-hovered');
+  const closeSidebar = () => elements.sidebar.classList.add('is-content-hovered');
+  elements.sidebar.addEventListener('pointerenter', openSidebar);
+  elements.sidebar.addEventListener('focusin', openSidebar);
+  document.querySelectorAll('.hero, main, footer').forEach((region) => {
+    region.addEventListener('pointerenter', closeSidebar);
+  });
+}
 
 elements.highlightOnly.addEventListener('change', () => {
   state.highlightOnly = elements.highlightOnly.checked;
