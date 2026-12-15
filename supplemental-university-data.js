@@ -5,6 +5,25 @@
 (function addSupplementalUniversityData() {
   const data = window.UNIVERSITY_DATA || (window.UNIVERSITY_DATA = {});
 
+  // Sheet1의 F:G 병합은 등급을 나누지 않은 한 묶음이다. 원본 행 번호를 유지한다.
+  const merged = [[5,56],[203,210],[258,319],[396,472],[505,506],[508,580],
+    [612,632],[634,751],[764,764],[775,910],[1017,1362]];
+  const original = Object.values(data).flat();
+  original.forEach((row, i) => {
+    row.sheetRow = i + 5;
+    if (merged.some(([first, last]) => first <= row.sheetRow && row.sheetRow <= last)) {
+      row.unified = true;
+    }
+  });
+  // 수직 병합에서만 윗행 값을 복원한다. 일반 빈칸과 '-'는 그대로 둔다.
+  for (const [start, fields] of [[370, ['core']], [373, ['core','recommend','note']],
+    [377, ['core']], [276, ['note']], [696, ['note']], [1017, ['note']]]) {
+    for (const field of fields) {
+      const value = original[start - 5][field];
+      if (value) original[start - 4][field] = value;
+    }
+  }
+
   data['연세대'] = [
     {
       target: '문과대학, 상경대학, 경영대학, 신과대학, 사회과학대학, 음악대학, 생활과학대학, 교육과학대학, 언더우드학부(인문·사회), 아시아학전공, 융합인문사회과학부(HASS), 글로벌인재대학 전 모집단위, 간호대학 전 모집단위, 진리자유학부(인문)',
@@ -130,41 +149,7 @@
     }
   ];
 
-  /*
-   * 경기대학교 공식 2028 모집단위별 과목선택 가이드는 권장 기준을
-   * 인문/예체능, 자연/공학, 수학과의 세 묶음으로 안내합니다.
-   * 검색에서는 실제 학과명이 나타나도록 공식 학과 목록을 각 기준에 연결합니다.
-   */
-  const kyonggiRows = data['경기대'] || [];
-  const kyonggiHumanitiesRule = kyonggiRows.find((row) => row.target === '인문/예체능');
-  const kyonggiStemRule = kyonggiRows.find((row) => row.target === '자연/공학(수학과 제외)');
-  const kyonggiMathRule = kyonggiRows.find((row) => row.target === '수학과');
-  const kyonggiHumanitiesPrograms = [
-    '유아교육과', '국어국문학과', '영어영문학과', '중어중문학과', '사학과', '문헌정보학과', '문예창작학과',
-    '글로벌어문학부 독어독문전공', '글로벌어문학부 프랑스어문전공', '글로벌어문학부 일어일문전공', '글로벌어문학부 러시아어문전공',
-    '서양화·미술경영학과', '입체조형학과', '한국화·서예학과', '체육학과',
-    '디자인비즈학부 산업디자인전공', '디자인비즈학부 시각정보디자인전공', '디자인비즈학부 장신구금속디자인전공',
-    '스포츠과학부 스포츠레저산업전공', '스포츠과학부 스포츠건강과학전공', '시큐리티매니지먼트학과',
-    '법학과', '행정학과', '경찰행정학과', '휴먼서비스학부 사회복지전공', '휴먼서비스학부 교정보호전공',
-    '휴먼서비스학부 청소년전공', '국제산업정보학과', '경제학부 경제전공', '경제학부 응용통계전공',
-    '지식재산학과', '경영학과', '무역학과', '회계세무·경영정보학부 회계세무전공', '회계세무·경영정보학부 경영정보전공',
-    '관광경영학과', '관광개발학과', '호텔경영학과', '외식·조리학과', '관광이벤트학과',
-    '연기학과', '애니메이션영상학과', '미디어영상학과', '외식조리과학과', '실용음악학과'
-  ];
-  const kyonggiStemPrograms = [
-    '토목공학과', '건축학과', '건축공학과', '산업경영공학과', '신소재공학과', '환경에너지공학과',
-    '전자공학과', '도시교통공학과', '기계시스템공학과', '화학공학과', '건축안전공학과(계약학과)',
-    '전자물리학과', '화학과', '바이오융합학부 생명과학전공', '바이오융합학부 식품생물공학전공',
-    '컴퓨터공학부', '융합보안학과', '나노공학과'
-  ];
-
-  if (kyonggiHumanitiesRule && kyonggiStemRule && kyonggiMathRule) {
-    data['경기대'] = [
-      ...kyonggiHumanitiesPrograms.map((target) => ({ ...kyonggiHumanitiesRule, target, group: '인문/예체능' })),
-      ...kyonggiStemPrograms.map((target) => ({ ...kyonggiStemRule, target, group: '자연/공학' })),
-      { ...kyonggiMathRule, group: '자연/공학' }
-    ];
-  }
+  // 경기대 세 계열의 모집단위는 program-index.js에서 2028 시행계획에 맞춰 연결한다.
 
   const educationUniversities = [
     ['서울교육대', '서울', '초등교육과'],
@@ -180,20 +165,11 @@
   educationUniversities.forEach(([university, area, target]) => {
     data[university] = [{
       target,
-      note: '2028학년도 공식 시행계획 및 권장 이수과목 자료 전수 조사에서 별도 권장 이수과목을 확인하지 못함',
-      sourceStatus: 'not-published',
+      note: '확인한 2028학년도 공개 자료에서 초등교육 모집단위에 따로 지정한 이수과목을 찾지 못했습니다. 지원 시 대학의 최신 모집요강을 확인하세요.',
+      sourceStatus: 'unverified',
       region: '전국',
       area
     }];
-  });
-
-  /* 공식 표에서 과목을 제시하지 않은 모집단위는 임의 과목을 만들지 않고 상태를 명시합니다. */
-  ['도시사회학과', '신소재공학과'].forEach((target) => {
-    const row = data['서울시립대']?.find((item) => item.target === target);
-    if (row && (!row.core || row.core === '-') && (!row.recommend || row.recommend === '-')) {
-      row.note = '공식 권장과목 자료에서 별도 핵심·권장 과목을 제시하지 않음';
-      row.sourceStatus = 'not-published';
-    }
   });
 
   /* 공식 2022 개정 교육과정 과목명에 맞춰 집계표의 명백한 오자를 표시 단계에서 교정합니다. */
@@ -225,6 +201,9 @@
     representativeMajors: 16,
     representativeUniversityMajorKeys: 235,
     corrections: {
+      unifiedSubjectRows: 896,
+      restoredSubjectRows: 3,
+      restoredNoteRows: 1,
       representativeMixedUniversityRows: 2,
       officialSubjectNameTypos: 1,
       subjectGuideFilenameYearMetadata: 1
@@ -238,10 +217,12 @@
       excludedFromSite: '제2부 계열별 과목 135개와 장문 주요 내용',
       reason: '현재 보통교과 표의 범위를 유지하고, 원문 내 확인된 장문 내용 오류를 전파하지 않기 위함'
     },
-    result: '공식 자료 전수 대조 완료'
+    result: '공식 집계표 전 행 대조. 별도 이수과목을 확인하지 못한 모집단위는 미확인으로 구분.'
   };
   source.urls = [
     ...(source.urls || []),
+    'https://admission.konkuk.ac.kr/bbs/admission/6282/1204355/artclView.do',
+    'https://rule.konkuk.ac.kr/lmxdata/attach/2025/12/upload_3943972046867174145_p12.pdf',
     'https://www.adiga.kr/uct/ces/archiveView.do?menuId=PCUCTCES1000&prtlBbsId=26634',
     'https://www.adiga.kr/uct/ces/archiveView.do?menuId=PCUCTCES1000&prtlBbsId=26611',
     'https://enter.kyonggi.ac.kr/cms/FR_BBS_CON/BoardView.do?BBS_SEQ=4321&BOARD_SEQ=1&CONTENTS_NO=3&MENU_ID=210&SITE_NO=2',
@@ -255,6 +236,8 @@
     'https://www.ne.go.kr/user/bbs/BD_selectBbs.do?q_bbsDocNo=20260121102419070&q_bbsSn=1016',
     'https://www.snue.ac.kr/admission/na/ntt/selectNttInfo.do?bbsId=3073&mi=3376&nttSn=11128',
     'https://admission.dnue.ac.kr/ipsi/CMS/Board/Board.do?mCode=MN026',
+    'https://webbook.dnue.ac.kr/view/b2a9d8dd-5558-4eb8-813e-7f04c6e0a11e',
+    'https://www.jnue.kr/portal/enter/bbs/view.do?boardSeq=15646&menuId=M0007000100000000',
     'https://enter.bnue.ac.kr/',
     'https://www.cnue.ac.kr/enter/communication/plan.do?articleNo=41320&mode=view',
     'https://ipsi.ginue.ac.kr/ipsi/Main.do',
@@ -262,4 +245,13 @@
     'https://www.jnue.kr/portal/enter/search/total_search.do?menuId=M0012000500000000',
     'https://www.cje.ac.kr/ipsi/'
   ];
+  const educationSources = {
+    서울교육대: 'www.snue.ac.kr', 경인교육대: 'ipsi.ginue.ac.kr', 공주교육대: 'www.gjue.ac.kr',
+    대구교육대: 'webbook.dnue.ac.kr', 부산교육대: 'enter.bnue.ac.kr', 전주교육대: 'www.jnue.kr/portal/enter/bbs/',
+    청주교육대: 'www.cje.ac.kr', 춘천교육대: 'www.cnue.ac.kr'
+  };
+  for (const [name, host] of Object.entries(educationSources)) {
+    data[name][0].url = source.urls.find(url => url.includes(host));
+    data[name][0].citation = name + ' 입학 안내';
+  }
 })();

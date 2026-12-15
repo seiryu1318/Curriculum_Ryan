@@ -1,5 +1,5 @@
 // 이 값을 '01', '02', '03'처럼 올리면 문서 제목과 화면 버전이 함께 갱신됩니다.
-const APP_VERSION = '55';
+const APP_VERSION = '56';
 const WELCOME_HIDE_UNTIL_KEY = 'ryanSubjectFinderWelcomeHideUntil';
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const SUBJECT_GUIDE_SCRIPT = `subject-guide-data.js?v=${APP_VERSION}`;
@@ -141,6 +141,8 @@ const ALL_SUBJECTS = [...new Set(SUBJECT_GROUPS.flatMap((row) => [
   ...row.convergence
 ].map((subject) => subject.replace(/\*$/, ''))))];
 
+const SUBJECT_NEEDLES = ALL_SUBJECTS.map(subject => [subject, compact(subject)])
+  .sort((a, b) => b[1].length - a[1].length);
 const ALIASES = {
   '생물과 유전': '생물의 유전',
   '화학반응의 세계': '화학 반응의 세계',
@@ -172,7 +174,7 @@ const SUBJECT_GROUP_ROWS = {
   '교양교과(군)': '교양'
 };
 
-const AUTO_HIGHLIGHT_MIN_LENGTH = 3;
+const AUTO_HIGHLIGHT_MIN_LENGTH = 2;
 
 const state = {
   searchIndex: [],
@@ -258,7 +260,7 @@ function compact(value = '') {
   return String(value)
     .normalize('NFKC')
     .toLocaleLowerCase('ko-KR')
-    .replace(/[\s·ㆍ,./()\[\]{}_-]+/g, '');
+    .replace(/[\s·ㆍ•∙‧・･,./()\[\]{}_-]+/g, '');
 }
 
 function displayTarget(row) {
@@ -304,7 +306,11 @@ function buildIndex() {
         index,
         row,
         target: displayTarget(row),
-        searchable: compact(`${row.target || ''} ${row.group || ''} ${(row.aliases || []).join(' ')}`)
+        name: compact(row.target),
+        aliases: [...(row.aliases || []), ...(row.target.match(/\(([^()]*(?:전공|학과))\)/)?.[1].split(/,\s*/) || [])].map(compact),
+        scopes: [row.group, row.scope].filter(Boolean).map(value =>
+          compact(value.replace(/\([^)]*제외\)/g, '').replace(/^.*제외 모집단위$/, ''))
+        ).filter(scope => scope && !scope.includes('제외'))
       }))
       .filter((entry) => entry.row.target || entry.row.group)
   );
@@ -427,17 +433,15 @@ function initializeCustomSelects() {
 }
 
 function extractSubjects(rawText = '') {
-  let source = String(rawText);
+  let source = String(rawText).replace(/(^|[,/]\s*)물리(?=\s*[,/]|$)/g, '$1물리학');
   Object.entries(ALIASES).forEach(([alias, standard]) => {
     source = source.replaceAll(alias, standard);
   });
 
   const found = [];
-  let working = compact(source);
-  const orderedSubjects = [...ALL_SUBJECTS].sort((a, b) => compact(b).length - compact(a).length);
-
-  orderedSubjects.forEach((subject) => {
-    const needle = compact(subject);
+  // 교과군 표기의 일부를 독립된 과목으로 재집계하지 않는다.
+  let working = compact(source.replace(/제2외국어\s*\/\s*한문|기술[·․.]가정\s*\/\s*(?:정보|교양)/g, ' '));
+  SUBJECT_NEEDLES.forEach(([subject, needle]) => {
     if (!needle || !working.includes(needle)) return;
     found.push(subject);
     working = working.replaceAll(needle, '');
@@ -575,9 +579,20 @@ function renderCommonSummary(matches = []) {
 
   const core = summarizeRecommendationField(matches, 'core');
   const recommended = summarizeRecommendationField(matches, 'recommend');
-  const representative = findRepresentativeMajorSummary();
+  const representative = elements.universitySelect.value ? null : findRepresentativeMajorSummary();
+  const unified = matches.every(entry => entry.row.unified || entry.row.sourceStatus);
+  elements.commonSummaryCore.parentElement.hidden = unified;
+  elements.commonSummaryRecommended.parentElement.classList.toggle('full-width', unified);
+  elements.commonSummaryRecommended.previousElementSibling.lastChild.textContent = unified ? '추천 과목·교과군' : '권장 과목·교과군';
+  document.querySelector('#commonSummaryTitle').textContent = matches.length === 1
+    ? matches[0].university + ' · ' + matches[0].target
+    : '공통 권장 선택과목';
   const visibleCore = renderCommonSummaryItems(elements.commonSummaryCore, core, '핵심 과목·교과군');
   const visibleRecommended = renderCommonSummaryItems(elements.commonSummaryRecommended, recommended, '권장 과목·교과군');
+  if (matches.length === 1 && unified && !visibleRecommended.length) {
+    const row = matches[0].row;
+    elements.commonSummaryRecommended.textContent = row.guidance?.[0]?.[1] || row.recommend || row.note || '별도 지정 과목 없음';
+  }
   const visibleRepresentative = representative
     ? renderCommonSummaryItems(elements.commonSummaryRepresentative, representative, '대표 모집단위 반영 과목', {
         limit: representative.items.length,
@@ -774,65 +789,29 @@ function renderCurriculum() {
 
 function scoreEntry(entry, query, exactMatch = state.exactMatch) {
   if (!query) return 1;
-  const target = compact(entry.row.target || '');
-  const group = compact(entry.row.group || '');
-  const displayedTarget = compact(displayTarget(entry.row));
-  const aliases = Array.isArray(entry.row.aliases) ? entry.row.aliases.map(compact) : [];
-  if (exactMatch) return displayedTarget === query || aliases.includes(query) ? 120 : 0;
-  if (target === query) return 120;
-  if (target.startsWith(query)) return 100;
-  if (target.includes(query)) return 80;
-  if (aliases.some((alias) => alias === query)) return 78;
-  if (aliases.some((alias) => alias.startsWith(query))) return 70;
-  if (aliases.some((alias) => alias.includes(query))) return 60;
-  if (group === query) return 65;
-  if (group.includes(query)) return 45;
-  return 0;
+  if (entry.name === query) return 120;
+  if (entry.aliases.includes(query)) return 110;
+  if (exactMatch) return 0;
+  if (entry.name.startsWith(query)) return 100;
+  if (entry.name.includes(query)) return 80;
+  if (entry.aliases.some(name => name.includes(query))) return 70;
+  if (entry.scopes.includes(query)) return 60;
+  return entry.scopes.some(name => /대학$|과학원$/.test(name) && name.includes(query)) ? 45 : 0;
 }
 
-function broadEntryTracks(entry) {
-  const text = compact(`${entry.row.target || ''} ${entry.row.group || ''}`);
-  const tracks = new Set();
-  if (includesAny(text, ['전모집단위', '전체모집단위', '전학과'])) {
-    return new Set(['humanitiesSocial', 'business', 'stemMedical', 'artsSports', 'openMajor']);
+// 두 검색창 모두 실제 이름·소속만 사용한다. 유사 계열의 다른 학과로 대체하지 않는다.
+function matchingPrograms(university, query, exact) {
+  const results = [];
+  for (const entry of state.searchIndex) {
+    if (university && entry.university !== university) continue;
+    const score = scoreEntry(entry, query, exact);
+    if (score) results.push({ ...entry, score });
   }
-  if (includesAny(text, ['인문', '사회'])) {
-    tracks.add('humanitiesSocial');
-    tracks.add('business');
-  }
-  if (includesAny(text, ['상경', '경영', '경제'])) tracks.add('business');
-  if (includesAny(text, ['자연', '공학', '공과', '이공', '과학기술', '의약', '보건'])) tracks.add('stemMedical');
-  if (includesAny(text, ['예체능', '예술', '체육', '스포츠', '디자인', '조형'])) tracks.add('artsSports');
-  if (includesAny(text, ['자유전공', '자율전공', '무전공'])) tracks.add('openMajor');
-
-  const isBroad = includesAny(text, ['계열', '전모집단위', '전체모집단위', '대학', '학부', '인문', '자연', '공학', '예체능']);
-  if (isBroad && !tracks.size) {
-    const inferred = inferAcademicTrack(entry);
-    if (inferred) tracks.add(inferred);
-  }
-  return tracks;
+  return results.sort((a,b) => b.score - a.score || a.target.localeCompare(b.target, 'ko') || a.university.localeCompare(b.university, 'ko'));
 }
 
-function scoreBroadEntry(entry, query) {
-  if (query.length < 2) return 0;
-  const queryTrack = inferAcademicTrack({ target: query, row: { group: '' } });
-  if (!queryTrack) return 0;
-  return broadEntryTracks(entry).has(queryTrack) ? 18 : 0;
-}
-
-function findMatches(options = {}) {
-  const university = elements.universitySelect.value;
-  const query = compact(elements.majorInput.value);
-  const exactMatch = options.exactMatch ?? state.exactMatch;
-  const candidates = state.searchIndex.filter((entry) => !university || entry.university === university);
-  const directMatches = candidates.map((entry) => ({ ...entry, score: scoreEntry(entry, query, exactMatch) }));
-  const hasDirectMatch = directMatches.some((entry) => entry.score > 0);
-  const scoredMatches = hasDirectMatch || !university || exactMatch
-    ? directMatches
-    : candidates.map((entry) => ({ ...entry, score: scoreBroadEntry(entry, query) }));
-  return scoredMatches
-    .filter((entry) => entry.score > 0)
-    .sort((a, b) => b.score - a.score || a.target.localeCompare(b.target, 'ko'));
+function findMatches() {
+  return matchingPrograms(elements.universitySelect.value, compact(elements.majorInput.value), state.exactMatch);
 }
 
 function renderSuggestions() {
@@ -889,41 +868,99 @@ function renderTags(container, subjects, rawText, emptyMessage, subjectGroups = 
   const shortRecommendation = compact(rawText) === '전과목' ? '전 과목' : '';
   container.innerHTML = shortRecommendation
     ? `<span class="subject-tag subject-tag--broad">${shortRecommendation}</span>`
-    : `<span class="empty-tag">${emptyMessage}</span>`;
+    : `<span class="empty-tag">${escapeHtml(emptyMessage)}</span>`;
 }
 
-function needsAdditionalExplanation(rawText, subjects, subjectGroups = []) {
-  const raw = String(rawText || '').trim();
-  if (!raw || raw === '-' || compact(raw) === '전과목') return false;
-  if (!subjects.length && !subjectGroups.length) return true;
-  return /진로|적성|이수|선택|이상|또는|권장|계열|과목\s*중|택\s*\d|자유/.test(raw);
+function renderSubjectPanels(entry) {
+  const row = entry.row;
+  const meaningful = value => value && value.trim() !== '-';
+  const single = !row.panels && (!meaningful(row.core) || !meaningful(row.recommend));
+  const parts = row.panels || [
+    ['핵심 과목', row.core],
+    [row.unified ? '추천 과목·교과군' : '권장 과목', row.recommend]
+  ];
+  const named = new Set(schoolFilteredSubjects(extractSubjects([row.core, row.recommend].filter(Boolean).join(', '))));
+  const groups = new Set();
+  [elements.coreSubjects, elements.recommendedSubjects].forEach((container, i) => {
+    const section = container.closest('.recommendation');
+    const [title, raw] = parts[i];
+    section.hidden = single && !meaningful(raw);
+    section.classList.toggle('full-width', single);
+    section.querySelector('h3').textContent = title;
+    container.replaceChildren();
+    if (section.hidden) return;
+    const all = extractSubjects(raw);
+    const visible = state.schoolOnly ? all.filter(isSchoolOffered) : all;
+    const labels = extractSubjectGroups(raw);
+    visible.forEach(subject => named.add(subject));
+    labels.forEach(label => groups.add(label));
+    const fallback = all.length ? '본교 개설 과목과 일치하지 않음' : raw;
+    renderTags(container, visible, raw, fallback, labels);
+  });
+  const count = elements.matchedCount;
+  count.parentElement.hidden = !named.size && !groups.size;
+  count.textContent = named.size || groups.size;
+  count.nextElementSibling.textContent = named.size ? '과목' : '교과군';
+  count.parentElement.setAttribute('aria-label', named.size ? '중복을 제외한 과목명 수' : '제시된 교과군 수');
 }
 
-function renderAdditionalNote(entry, coreSubjects, recommendedSubjects, coreGroups, recommendedGroups) {
+function renderAdditionalNote(entry) {
+  const { row } = entry;
   const items = [];
-  if (needsAdditionalExplanation(entry.row.core, coreSubjects, coreGroups)) {
-    items.push(['핵심과목 안내', entry.row.core]);
+  if (row.majors?.length) items.push(['세부 전공', row.majors.join(', ')]);
+  if (row.guidance) {
+    items.push(...row.guidance);
+  } else {
+    for (const [title, text] of row.panels || [['핵심 이수 조건',row.core], [row.unified ? '이수 기준' : '권장 이수 조건',row.recommend]]) {
+      if (!text || text === '-' || compact(text) === '전과목') continue;
+      const subjects = extractSubjects(text);
+      const groups = extractSubjectGroups(text);
+      if (!subjects.length && !groups.length) continue;
+      // Preserve alternatives, quantities, qualifiers and subject wording not captured by tags.
+      const tokens = text.split(/[,/]/).map(compact);
+      if (!tokens.every(token => subjects.some(s => compact(s) === token) ||
+        groups.some(g => compact(g.replace('교과(군)', '')) === token))) items.push([title, text]);
+    }
+    if (row.note) {
+      const lines = row.note.split(/\s+(?=[*-][가-힣‘])/).map(s => s.replace(/^[*-]\s*/, '').trim()).filter(Boolean);
+      for (const line of lines) {
+        const match = line.match(/^([^:]{1,13}):\s*(.+)$/);
+        items.push(match ? [match[1], match[2]] : ['',line]);
+      }
+    }
   }
-  if (needsAdditionalExplanation(entry.row.recommend, recommendedSubjects, recommendedGroups)) {
-    items.push(['권장과목 안내', entry.row.recommend]);
+  if (row.unified && !row.panels && !row.guidance && !row.sourceStatus && row.sheetRow) {
+    const subjects = extractSubjects(row.recommend);
+    if (subjects.length >= 2 && !row.note && !items.length) {
+      for (const [type, label] of [['common','공통 과목'], ['general','일반선택'], ['career','진로선택'], ['convergence','융합선택']]) {
+        const names = subjects.filter(name => SUBJECT_GROUPS.some(group => group[type].some(s => s.replace(/\*$/, '') === name)));
+        if (names.length) items.push([label, names.join(', ')]);
+      }
+    }
+    items.push(['추천 범위', '대학이 핵심과 권장을 구분하지 않고 제시한 항목입니다.']);
   }
-  if (entry.row.note?.trim()) {
-    items.push(['', entry.row.note]);
+  if (!row.unified && !row.sourceStatus && !row.panels) {
+    const core = row.core && row.core !== '-';
+    const rec = row.recommend && row.recommend !== '-';
+    if (core || rec) items.push(['과목 구분', core && rec
+      ? '핵심은 우선 이수를, 권장은 가급적 이수를 추천하는 과목입니다.'
+      : core ? '핵심 과목만 제시했습니다. 별도로 구분한 권장 과목은 없습니다.'
+        : '권장 과목만 제시했습니다. 별도로 구분한 핵심 과목은 없습니다.']);
   }
-
-  elements.additionalNoteBlock.hidden = !items.length;
-  elements.additionalNote.innerHTML = items.map(([label, text]) => {
-    const isPlain = !label;
-    return `
-      <div class="additional-note__item${isPlain ? ' additional-note__item--plain' : ''}">
-        ${isPlain ? '' : `<strong>${escapeHtml(label)}</strong>`}
-        <p title="${escapeHtml(String(text || '').trim())}">${formatAdditionalNote(text)}</p>
-      </div>`;
-  }).join('');
+  const link = document.querySelector('#detailSource');
+  link.hidden = !row.sheetRow && !row.url;
+  link.href = row.url || 'https://www.adiga.kr/uct/ces/archiveView.do?menuId=PCUCTCES1000&prtlBbsId=26634';
+  link.textContent = link.hidden ? '' : (row.citation || '대교협 · 어디가 권장과목표 ' + row.sheetRow + '행') + ' ↗';
+  elements.additionalNoteBlock.hidden = !items.length && link.hidden;
+  elements.additionalNote.innerHTML = items.map(([label, text]) =>
+    '<div class="additional-note__item' + (label ? '' : ' additional-note__item--plain') + '">' +
+      (label ? '<strong>' + escapeHtml(label) + '</strong>' : '') +
+      '<p>' + formatAdditionalNote(text) + '</p></div>'
+  ).join('');
 }
 
 function formatAdditionalNote(value) {
-  const safeText = escapeHtml(truncate(value, 320));
+  const safeText = escapeHtml(value);
   const subjectTerms = [
     ...ALL_SUBJECTS,
     ...Object.keys(SUBJECT_GROUP_ROWS),
@@ -935,10 +972,7 @@ function formatAdditionalNote(value) {
   return safeText.replace(emphasisPattern, '<mark class="additional-note__emphasis">$1</mark>');
 }
 
-function truncate(value, maxLength = 230) {
-  if (!value) return '';
-  return value.length > maxLength ? `${value.slice(0, maxLength).trim()}…` : value;
-}
+// Keep the original conditions visible even when the source has a long note.
 
 function selectResult(key, options = {}) {
   const entry = state.searchIndex.find((item) => item.key === key);
@@ -949,10 +983,9 @@ function selectResult(key, options = {}) {
   const recommendedSubjects = extractSubjects(entry.row.recommend);
   const coreGroups = extractSubjectGroups(entry.row.core);
   const recommendedGroups = extractSubjectGroups(entry.row.recommend);
-  const visibleCoreSubjects = state.schoolOnly ? coreSubjects.filter(isSchoolOffered) : coreSubjects;
-  const visibleRecommendedSubjects = state.schoolOnly ? recommendedSubjects.filter(isSchoolOffered) : recommendedSubjects;
 
   if (options.updateHighlight !== false) {
+    state.transferQuery = elements.majorInput.value;
     state.core = new Set(coreSubjects);
     state.recommended = new Set(recommendedSubjects);
     const track = inferAcademicTrack(entry);
@@ -973,11 +1006,9 @@ function selectResult(key, options = {}) {
 
   elements.resultUniversity.textContent = `${entry.university} 2028 권장 이수과목`;
   elements.resultMajor.textContent = entry.target;
-  elements.resultGroup.textContent = entry.row.group || entry.row.area || '';
-  elements.matchedCount.textContent = new Set([...visibleCoreSubjects, ...visibleRecommendedSubjects, ...coreGroups, ...recommendedGroups]).size;
-  renderTags(elements.coreSubjects, visibleCoreSubjects, entry.row.core, state.schoolOnly ? '본교 개설 과목과 일치하지 않음' : '별도 핵심 과목 미제시', coreGroups);
-  renderTags(elements.recommendedSubjects, visibleRecommendedSubjects, entry.row.recommend, state.schoolOnly ? '본교 개설 과목과 일치하지 않음' : '별도 권장 과목 미제시', recommendedGroups);
-  renderAdditionalNote(entry, coreSubjects, recommendedSubjects, coreGroups, recommendedGroups);
+  elements.resultGroup.textContent = [...new Set([entry.row.scope, entry.row.group, entry.row.area].filter(v => v && v !== entry.target))].join(' · ');
+  renderSubjectPanels(entry);
+  renderAdditionalNote(entry);
   elements.detailUniversitySelect.value = entry.university;
   syncCustomSelect(elements.detailUniversitySelect);
 
@@ -997,14 +1028,19 @@ function renderResultList() {
     return;
   }
 
-  elements.resultList.innerHTML = state.detailMatches.slice(0, 100).map((entry) => `
+  elements.resultList.innerHTML = state.detailMatches.map((entry) => `
     <button type="button" class="${entry.key === state.selectedKey ? 'active' : ''}" data-key="${entry.key}">
       <span>${entry.target}</span>
       <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 5 5 5-5 5"/></svg>
     </button>`).join('');
 }
 
+function scrollBehavior() {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+}
+
 function setActiveView(view, options = {}) {
+  window.clearTimeout(autoHighlightTimer);
   const isSearch = view === 'search';
   elements.searchView.hidden = !isSearch;
   elements.detailsView.hidden = isSearch;
@@ -1022,38 +1058,43 @@ function setActiveView(view, options = {}) {
   if (!isSearch) {
     const selectedEntry = state.searchIndex.find((entry) => entry.key === state.selectedKey);
     const university = selectedEntry?.university || elements.detailUniversitySelect.value;
+    if (selectedEntry && state.transferQuery != null) {
+      elements.detailMajorSearch.value = state.transferQuery;
+      state.transferQuery = null;
+    }
     loadUniversityDetails(university, state.selectedKey);
   }
 
   if (options.scroll !== false) {
-    elements.viewTabs.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    elements.viewTabs.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
   }
 }
 
 function returnToHome() {
   setActiveView('search', { scroll: false });
-  const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
-  window.scrollTo({ top: 0, behavior });
+  window.scrollTo({ top: 0, behavior: scrollBehavior() });
 }
 
 function loadUniversityDetails(university, preferredKey) {
   const query = compact(elements.detailMajorSearch.value);
-  const candidates = state.searchIndex.filter((entry) => entry.university === university);
-  const directMatches = candidates.map((entry) => ({ ...entry, score: scoreEntry(entry, query, false) }));
-  const hasDirectMatch = directMatches.some((entry) => entry.score > 0);
-  const matches = (hasDirectMatch || !query
-    ? directMatches
-    : candidates.map((entry) => ({ ...entry, score: scoreBroadEntry(entry, query) })))
-    .filter((entry) => !query || entry.score > 0)
-    .sort((a, b) => b.score - a.score || a.target.localeCompare(b.target, 'ko'));
+  const matches = matchingPrograms(university, query, false);
   state.detailMatches = matches;
-  renderResultList();
-  if (!matches.length) return;
+  const noMatch = document.querySelector('#detailNoMatch');
+  document.querySelector('#resultCard').hidden = !matches.length;
+  noMatch.hidden = Boolean(matches.length);
+  if (!matches.length) {
+    state.selectedKey = null;
+    noMatch.textContent = university + '에서 ‘' + elements.detailMajorSearch.value.trim() + '’에 해당하는 모집단위를 찾지 못했습니다. 학과명 일부나 단과대학명으로 검색해 보세요.';
+    renderResultList();
+    return;
+  }
+  noMatch.textContent = '';
   const key = preferredKey && matches.some((entry) => entry.key === preferredKey) ? preferredKey : matches[0].key;
   selectResult(key, { updateHighlight: false });
 }
 
 function runSearch(preferredKey) {
+  window.clearTimeout(autoHighlightTimer);
   hideSuggestions();
   if (!compact(elements.majorInput.value)) {
     resetHighlights();
@@ -1079,10 +1120,11 @@ function runSearch(preferredKey) {
   applyCommonSummaryHighlights(renderCommonSummary(matches));
   renderCurriculum();
   setActiveView('search', { scroll: false });
-  elements.commonSummary.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  elements.commonSummary.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
 }
 
 function resetHighlights() {
+  state.transferQuery = null;
   state.selectedKey = null;
   state.matches = [];
   state.core = new Set();
@@ -1133,6 +1175,7 @@ elements.searchButton.addEventListener('click', (event) => {
 });
 
 elements.searchResetButton.addEventListener('click', () => {
+  window.clearTimeout(autoHighlightTimer);
   elements.universitySelect.value = '';
   syncCustomSelect(elements.universitySelect);
   elements.majorInput.value = '';
@@ -1285,7 +1328,7 @@ function updateScrollTopButton() {
 }
 
 elements.scrollTopButton.addEventListener('click', () => {
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  window.scrollTo({ top: 0, behavior: scrollBehavior() });
 });
 window.addEventListener('scroll', updateScrollTopButton, { passive: true });
 updateScrollTopButton();
